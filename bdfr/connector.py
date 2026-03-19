@@ -361,33 +361,39 @@ class RedditConnector(metaclass=ABCMeta):
                 logger.warning("At least one user must be supplied to download user data")
                 return []
             generators = []
+            max_retries = 3
             for user in self.args.user:
-                try:
+                for attempt in range(1, max_retries + 1):
                     try:
-                        self.check_user_existence(user)
-                    except errors.BulkDownloaderException as e:
-                        logger.error(e)
-                        continue
-                    if self.args.submitted:
-                        logger.debug(f"Retrieving submitted posts of user {user}")
-                        generators.append(
-                            self.create_filtered_listing_generator(
-                                self.reddit_instance.redditor(user).submissions,
+                        try:
+                            self.check_user_existence(user)
+                        except errors.BulkDownloaderException as e:
+                            logger.error(e)
+                            break
+                        if self.args.submitted:
+                            logger.debug(f"Retrieving submitted posts of user {user}")
+                            generators.append(
+                                self.create_filtered_listing_generator(
+                                    self.reddit_instance.redditor(user).submissions,
+                                )
                             )
-                        )
-                    if not self.authenticated and any((self.args.upvoted, self.args.saved)):
-                        logger.warning("Accessing user lists requires authentication")
-                    else:
-                        if self.args.upvoted:
-                            logger.debug(f"Retrieving upvoted posts of user {user}")
-                            generators.append(self.reddit_instance.redditor(user).upvoted(limit=self.args.limit))
-                        if self.args.saved:
-                            logger.debug(f"Retrieving saved posts of user {user}")
-                            generators.append(self.reddit_instance.redditor(user).saved(limit=self.args.limit))
-                except prawcore.PrawcoreException as e:
-                    logger.error(f"User {user} failed to be retrieved due to a PRAW exception: {e}")
-                    logger.debug("Waiting 60 seconds to continue")
-                    sleep(60)
+                        if not self.authenticated and any((self.args.upvoted, self.args.saved)):
+                            logger.warning("Accessing user lists requires authentication")
+                        else:
+                            if self.args.upvoted:
+                                logger.debug(f"Retrieving upvoted posts of user {user}")
+                                generators.append(self.reddit_instance.redditor(user).upvoted(limit=self.args.limit))
+                            if self.args.saved:
+                                logger.debug(f"Retrieving saved posts of user {user}")
+                                generators.append(self.reddit_instance.redditor(user).saved(limit=self.args.limit))
+                        break
+                    except prawcore.PrawcoreException as e:
+                        logger.error(f"User {user} failed to be retrieved due to a PRAW exception: {e}")
+                        if attempt < max_retries:
+                            logger.warning(f"Waiting 60 seconds before retry {attempt}/{max_retries} for user {user}")
+                            sleep(60)
+                        else:
+                            logger.error(f"Failed to retrieve user {user} after {max_retries} attempts")
             return generators
         else:
             return []
