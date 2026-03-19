@@ -26,9 +26,12 @@ class Gallery(BaseDownloader):
             try:
                 image_urls = self._get_links(self.post.crosspost_parent_list[0]["gallery_data"]["items"])
             except (AttributeError, IndexError, TypeError, KeyError):
-                logger.error(f"Could not find gallery data in submission {self.post.id}")
-                logger.exception("Gallery image find failure")
-                raise SiteDownloaderError("No images found in Reddit gallery")
+                try:
+                    image_urls = self._get_links([{"media_id": mid} for mid in self.post.media_metadata])
+                except (AttributeError, TypeError):
+                    logger.error(f"Could not find gallery data in submission {self.post.id}")
+                    logger.exception("Gallery image find failure")
+                    raise SiteDownloaderError("No images found in Reddit gallery")
 
         if not image_urls:
             raise SiteDownloaderError("No images found in Reddit gallery")

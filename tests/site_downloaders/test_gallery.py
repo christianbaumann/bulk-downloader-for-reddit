@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+from unittest.mock import MagicMock, patch
+
 import praw
 import pytest
 
@@ -109,5 +111,35 @@ def test_gallery_download(test_submission_id: str, expected_hashes: set[str], re
 def test_gallery_download_raises_right_error(test_id: str, reddit_instance: praw.Reddit):
     test_submission = reddit_instance.submission(id=test_id)
     gallery = Gallery(test_submission)
+    with pytest.raises(SiteDownloaderError):
+        gallery.find_resources()
+
+
+@pytest.mark.online
+def test_gallery_media_metadata_fallback():
+    mock_post = MagicMock()
+    mock_post.id = "test123"
+    mock_post.gallery_data = None
+    mock_post.crosspost_parent_list = []
+    mock_post.media_metadata = {
+        "18nzv9ch0hn61": {"status": "valid", "e": "Image", "m": "image/jpg"},
+        "jqkizcch0hn61": {"status": "valid", "e": "Image", "m": "image/jpg"},
+    }
+    gallery = Gallery(mock_post)
+    results = gallery.find_resources()
+    urls = {res.url for res in results}
+    assert urls == {
+        "https://i.redd.it/18nzv9ch0hn61.jpg",
+        "https://i.redd.it/jqkizcch0hn61.jpg",
+    }
+
+
+def test_gallery_no_gallery_data_no_media_metadata():
+    mock_post = MagicMock()
+    mock_post.id = "test456"
+    mock_post.gallery_data = None
+    mock_post.crosspost_parent_list = []
+    mock_post.media_metadata = None
+    gallery = Gallery(mock_post)
     with pytest.raises(SiteDownloaderError):
         gallery.find_resources()
