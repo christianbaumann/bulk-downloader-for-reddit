@@ -4,10 +4,11 @@
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import praw
 import praw.models
+import prawcore
 import pytest
 
 from bdfr.configuration import Configuration
@@ -522,3 +523,63 @@ def test_check_subreddit_status_bad(test_subreddit_name: str, expected_message: 
 def test_check_subreddit_status_good(test_subreddit_name: str, reddit_instance: praw.Reddit):
     test_subreddit = reddit_instance.subreddit(test_subreddit_name)
     RedditConnector.check_subreddit_status(test_subreddit)
+
+
+@pytest.mark.parametrize("test_user", (("testuser",),))
+def test_get_user_data_retries_after_prawcore_exception(test_user: tuple[str], downloader_mock: MagicMock):
+    """get_user_data should retry a user after a transient PrawcoreException instead of skipping them."""
+    downloader_mock.args.submitted = True
+    downloader_mock.args.user = list(test_user)
+    downloader_mock.authenticated = False
+    downloader_mock.sort_filter = RedditTypes.SortType.HOT
+
+    mock_generator = MagicMock()
+    downloader_mock.create_filtered_listing_generator.return_value = mock_generator
+
+    # First call raises PrawcoreException (429), second call succeeds
+    downloader_mock.check_user_existence = MagicMock(
+        side_effect=[prawcore.ResponseException(MagicMock(status_code=429)), None]
+    )
+
+    with patch("bdfr.connector.sleep"):
+        results = RedditConnector.get_user_data(downloader_mock)
+
+    assert len(results) == 1  # Should have retried and created a generator
+
+
+@pytest.mark.parametrize("test_user", (("testuser",),))
+def test_get_user_data_returns_empty_after_max_retries(test_user: tuple[str], downloader_mock: MagicMock):
+    """get_user_data should return empty list when all retry attempts are exhausted."""
+    downloader_mock.args.submitted = True
+    downloader_mock.args.user = list(test_user)
+    downloader_mock.authenticated = False
+    downloader_mock.sort_filter = RedditTypes.SortType.HOT
+
+    # All calls raise PrawcoreException (more than any reasonable retry count)
+    downloader_mock.check_user_existence = MagicMock(side_effect=prawcore.ResponseException(MagicMock(status_code=429)))
+
+    with patch("bdfr.connector.sleep"):
+        results = RedditConnector.get_user_data(downloader_mock)
+
+    assert len(results) == 0
+
+
+def test_get_user_data_retries_per_user_independently(downloader_mock: MagicMock):
+    """get_user_data should retry each user independently; a transient failure should not skip others."""
+    downloader_mock.args.submitted = True
+    downloader_mock.args.user = ["user1", "user2"]
+    downloader_mock.authenticated = False
+    downloader_mock.sort_filter = RedditTypes.SortType.HOT
+
+    mock_generator = MagicMock()
+    downloader_mock.create_filtered_listing_generator.return_value = mock_generator
+
+    # user1: fails once then succeeds; user2: succeeds immediately
+    downloader_mock.check_user_existence = MagicMock(
+        side_effect=[prawcore.ResponseException(MagicMock(status_code=429)), None, None]
+    )
+
+    with patch("bdfr.connector.sleep"):
+        results = RedditConnector.get_user_data(downloader_mock)
+
+    assert len(results) == 2  # Both users should produce generators
